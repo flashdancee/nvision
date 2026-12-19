@@ -1,4 +1,5 @@
-"""Run an isolated local nvision demo with two synthetic cameras."""
+"""Run an isolated local nvision demo with synthetic cameras."""
+import argparse
 import os
 from pathlib import Path
 import shlex
@@ -22,7 +23,7 @@ def stop(child):
             child.wait()
 
 
-def demo(root):
+def demo(root, patterns):
     manager = [sys.executable, "-B", ROOT / "nvision-manager/manager.py",
                "--data", root / "manager"]
     connect = [sys.executable, "-B", ROOT / "nvision-connect/connect.py",
@@ -33,7 +34,7 @@ def demo(root):
     def setup(*args, stdin=None):
         subprocess.run(args, stdin=stdin, stdout=subprocess.DEVNULL, check=True)
 
-    setup(*manager, "create", "Demo site", "--code-file", code)
+    setup(*manager, "create", "Demo site" if patterns else "West Annex", "--code-file", code)
     server = subprocess.Popen([*manager, "serve", "--port", "0", "--quota-mib", "256"],
                               stdout=subprocess.PIPE, text=True, start_new_session=True)
     try:
@@ -44,8 +45,12 @@ def demo(root):
         with code.open("rb") as source:
             setup(*connect, "pair", "--manager", origin, stdin=source)
         code.unlink()
-        for camera in ("front", "yard"):
-            setup(*connect, "add", camera, "--demo")
+        if patterns:
+            for camera in ("front", "yard"):
+                setup(*connect, "add", camera, "--demo")
+        else:
+            for camera in ("main_gate", "office_entry", "loading_bay", "parking", "warehouse", "perimeter"):
+                setup(*connect, "add", camera, "--scene", camera)
         agent = subprocess.Popen([*connect, "run", "--spool-mib", "64"],
                                  start_new_session=True)
         try:
@@ -70,11 +75,14 @@ if __name__ == "__main__":
         sys.exit("Use Linux with Python 3.11 or newer.")
     if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
         sys.exit("Install FFmpeg with ffprobe, lavfi and libx264.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--patterns", action="store_true", help="Use two moving test patterns instead of six stills")
+    args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         with tempfile.TemporaryDirectory(prefix="nvision-demo-") as tmp:
-            demo(Path(tmp))
+            demo(Path(tmp), args.patterns)
     except KeyboardInterrupt:
         print("\nDemo stopped.")
     except subprocess.CalledProcessError:

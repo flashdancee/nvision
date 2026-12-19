@@ -1,6 +1,6 @@
 # Contributing to nvision
 
-Run the two suites separately from the repository root. Both components have a local module named `manager.py`. Use Linux with Python 3.11+, SQLite and FFmpeg as described in the [quick start](README.md#try-the-demo).
+Run the two suites separately from the repository root. Both components have a local module named `manager.py`. Use Linux with Python 3.11+, SQLite and FFmpeg as described in the [quick start](README.md#try-the-demo). The HEVC fixtures also require libx265.
 
 ```sh
 python3 -m unittest discover -s nvision-manager -v

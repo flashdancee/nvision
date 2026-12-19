@@ -25,14 +25,25 @@ def playlist(url):
             "option analyzeduration 1000000\n").encode()
 
 
-def command(demo, seconds, prefix, limit):
+SCENES = ("main_gate", "office_entry", "loading_bay", "parking", "warehouse", "perimeter")
+
+
+def command(source, seconds, prefix, limit):
     args = [sys.executable, str(Path(__file__).with_name("encoder.py").resolve()),
             str(os.getpid()), str(min(limit, MAX_MEDIA)), "-nostdin", "-loglevel", "quiet"]
-    if demo:
-        args += ["-re", "-f", "lavfi", "-i", "testsrc2=size=704x480:rate=3",
-                 "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
-                 "-threads", "2", "-g", "6", "-sc_threshold", "0", "-b:v", "238k",
-                 "-pix_fmt", "yuv420p"]
+    if source is None or isinstance(source, dict):
+        if source is None:
+            args += ["-re", "-f", "lavfi", "-i", "testsrc2=size=704x480:rate=3"]
+        else:
+            # The demo sheet contains six stills in two columns and three rows.
+            row, col = divmod(SCENES.index(source["scene"]), 2)
+            args += ["-re", "-loop", "1", "-framerate", "3", "-threads", "1",
+                     "-i", str(Path(__file__).resolve().with_name("demo-scenes.png")),
+                     "-filter_threads", "1", "-vf",
+                     f"crop=600:336:{col*768+84}:{row*342+2},noise=alls=1:allf=t"]
+        args += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                 "-threads", "2", "-g", "6", "-sc_threshold", "0", "-pix_fmt", "yuv420p"]
+        args += ["-b:v", "238k"] if source is None else ["-crf", "17"]
     else:
         # Limit startup buffering in both demuxers to preserve the first clip's timing.
         args += ["-protocol_whitelist", "pipe,rtsp,rtp,tcp", "-analyzeduration", "1000000",
@@ -46,8 +57,8 @@ def command(demo, seconds, prefix, limit):
 
 def session(camera, source, seconds, spool, stop):
     prefix = f"{camera}.{secrets.token_hex(8)}."
-    args = command(source is None, seconds, prefix, spool.limit)
-    data = playlist(source) if source is not None else b""
+    args = command(source, seconds, prefix, spool.limit)
+    data = playlist(source) if isinstance(source, str) else b""
     origin = None
     last = None
     directory = spool.directory

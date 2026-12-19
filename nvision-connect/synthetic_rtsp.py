@@ -1,4 +1,4 @@
-"""Tiny loopback RTSP fixture. Serve an FFmpeg-generated 3 fps H.264 stream over TCP."""
+"""Tiny loopback RTSP fixture. Serve an FFmpeg-generated 3 fps H.264 or HEVC stream over TCP."""
 import re
 import socketserver
 import struct
@@ -6,15 +6,21 @@ import subprocess
 import time
 
 
-def frames():
-    raw = subprocess.check_output([
+def frames(hevc):
+    args = [
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=s=704x480:r=3",
-        "-t", "6", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
-        "-tune", "zerolatency", "-g", "6", "-sc_threshold", "0", "-b:v", "238k",
-        "-x264-params", "aud=1:slice-max-size=1200", "-f", "h264", "pipe:1"])
+        "-t", "6", "-c:v", "libx265" if hevc else "libx264", "-threads", "2", "-preset", "veryfast",
+        "-tune", "zerolatency", "-g", "6", "-sc_threshold", "0", "-b:v", "160k" if hevc else "238k"]
+    if hevc:
+        args += ["-x265-params", "aud=1:repeat-headers=1:open-gop=0:bframes=0:pools=none:log-level=error",
+                 "-f", "hevc"]
+    else:
+        args += ["-x264-params", "aud=1:slice-max-size=1200", "-f", "h264"]
+    raw = subprocess.check_output([*args, "pipe:1"])
     video = []
     for nal in re.split(b"\x00\x00\x00?\x01", raw)[1:]:
-        if nal[0] & 31 == 9:
+        delimiter = ((nal[0] >> 1) & 63) == 35 if hevc else (nal[0] & 31) == 9
+        if delimiter:
             video.append([])
         video[-1].append(nal)
     assert len(video) == 18
@@ -41,9 +47,11 @@ class Camera(socketserver.StreamRequestHandler):
                 reply += b"Public: DESCRIBE, SETUP, PLAY, TEARDOWN\r\n"
             elif method == b"DESCRIBE":
                 reply += b"Content-Type: application/sdp\r\n"
+                codec = (b"H265/90000" if self.server.hevc else
+                         b"H264/90000\r\na=fmtp:96 packetization-mode=1")
                 body = (b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=pattern\r\nt=0 0\r\n"
                         b"m=video 0 RTP/AVP 96\r\nc=IN IP4 127.0.0.1\r\n"
-                        b"a=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1\r\n"
+                        b"a=rtpmap:96 " + codec + b"\r\n"
                         b"a=framerate:3\r\na=control:trackID=0\r\n")
             elif method == b"SETUP":
                 if b"RTP/AVP/TCP" not in headers[b"transport"]:
@@ -74,7 +82,8 @@ class Camera(socketserver.StreamRequestHandler):
 class SyntheticRTSP(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
-    def __init__(self):
-        self.video = frames()
+    def __init__(self, hevc=False):
+        self.hevc = hevc
+        self.video = frames(hevc)
         self.tcp = False
         super().__init__(("127.0.0.1", 0), Camera)

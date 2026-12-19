@@ -178,6 +178,23 @@ class Tests(unittest.TestCase):
         self.assertEqual(first + starts[first], second)
         self.assertEqual([starts[first], starts[second]], [4000, 2000])
 
+    def test_hevc_rtsp(self):
+        server = self.pair()
+        camera = SyntheticRTSP(hevc=True)
+        url = f"rtsp://127.0.0.1:{self.serve(camera)}/hevc"
+        self.cli("add", "gate", data=url)
+        proc = self.launch()
+        wait_for(lambda: len({path for path, _, _ in server.uploads}) >= 2, 24)
+        proc.terminate()
+        self.assertEqual(proc.wait(timeout=15), 0)
+        for _, headers, body in server.uploads:
+            path = self.root / "gate.mp4"
+            path.write_bytes(body)
+            self.assertEqual(inspect_media(path), int(headers["X-Duration-Ms"]))
+            self.assertEqual(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
+                "-of", "csv=p=0", str(path)]).strip(), b"hevc")
+
     def test_invalid_input_and_origins(self):
         for url in ["http://example.com", "http://127.0.0.1.example.com", "http://user@localhost",
                     "http://192.168.1.1", "https://example.org/?token=a", "file:///tmp/path"]:

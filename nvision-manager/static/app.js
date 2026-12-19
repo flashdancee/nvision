@@ -81,35 +81,170 @@ function resetArchive() {
   resetPlayer("Choose a clip to review");
   renderClips();
 }
-async function refresh(siteId = site?.site_id, cameraId = camera?.id) {
+let view = "wall", equal = false, followFirstCamera = true;
+const tiles = new Map();
+const displayName = id => id[0].toUpperCase() + id.slice(1).replace(/_/g," ");
+function captureTime(ms) {
+  const date = new Date(ms);
+  const pad = n => String(n).padStart(2, "0");
+  return date.getFullYear()+"-"+pad(date.getMonth()+1)+"-"+pad(date.getDate())+" "+clock(ms);
+}
+
+function removeTile(tile) {
+  tile.remove();
+  if (tile.url) URL.revokeObjectURL(tile.url);
+}
+
+function clearWall() {
+  for (const tile of tiles.values()) removeTile(tile);
+  tiles.clear();
+}
+
+async function preview(tile, c) {
+  if (tile.pending || !c.latest_id || tile.clip === c.latest_id) return;
+  tile.pending = true;
+  try {
+    const frame = await request(base()+"/"+c.latest_id+"/preview.jpg",null,true);
+    if (!tile.isConnected) return;
+    const img = tile.querySelector("img");
+    if (tile.url) URL.revokeObjectURL(tile.url);
+    tile.url = URL.createObjectURL(frame);
+    img.src = tile.url;
+    tile.clip = c.latest_id;
+    tile.querySelector(".stamp").textContent = captureTime(c.latest_start_ms);
+    tile.querySelector(".message").replaceChildren();
+  } catch {
+    tile.querySelector(".message").textContent = "Preview unavailable";
+  } finally { tile.pending = false; }
+}
+
+function wall() {
+  const node = $("wall");
+  const cameras = site.cameras;
+  node.dataset.count = cameras.length;
+  node.classList.toggle("priority", !equal);
+  for (const [id,tile] of tiles) {
+    if (cameras.some(c => c.id === id)) continue;
+    removeTile(tile);
+    tiles.delete(id);
+  }
+  const order = equal ? cameras : [camera,...cameras.filter(c => c !== camera)];
+  order.forEach((c,i) => {
+    let tile = tiles.get(c.id);
+    if (!tile) {
+      tile = el("button","","feed");
+      const img = new Image();
+      img.alt = "";
+      const legend = el("span",displayName(c.id),"legend");
+      legend.append(el("span","","problem"));
+      tile.append(img,el("span","","message"),el("span","","stamp"),legend,el("span","","open"));
+      tiles.set(c.id,tile);
+      tile.onclick = () => {
+        if (camera.id === c.id) openArchive(c.id,true);
+        else {
+          chooseCamera(c.id);
+          wall();
+          tile.focus({preventScroll:true});
+        }
+      };
+    }
+    if (node.children[i] !== tile) node.insertBefore(tile,node.children[i] || null);
+    tile.setAttribute("aria-pressed", c === camera);
+    tile.querySelector(".open").textContent = c === camera ? "Review clips" : "Select camera";
+    tile.title = displayName(c.id) + " · " + label(c.state) +
+      (c.latest_id ? " · Latest saved frame" : "") + (c === camera ? " · Review clips" : " · Select camera");
+    tile.querySelector(".problem").textContent = c.state === "recording" ? "" : label(c.state);
+    if (!tile.clip && !tile.pending)
+      tile.querySelector(".message").replaceChildren(icon("camera"),c.latest_id ? "Loading…" : "No saved clips");
+    preview(tile,c);
+  });
+}
+
+function chooseCamera(id) {
+  const next = site.cameras.find(c => c.id === id);
+  if (!next) return;
+  followFirstCamera = false;
+  if (next.id !== camera.id) resetArchive();
+  camera = next;
+  $("source").value = id;
+  updateCount();
+}
+
+function updateCount() {
+  text("clipCount", camera.clips + (camera.clips === 1 ? " clip" : " clips"));
+  $("saveBtn").disabled = !selected && !camera.latest_id;
+}
+
+function navigate(target) {
+  view = camera ? target : "manage";
+  for (const name of ["wall","archive","manage"]) {
+    show(name,view === name);
+    $(name+"Btn").setAttribute("aria-pressed",view === name);
+  }
+  document.querySelector("main").scrollTop = 0;
+  if (view !== "archive") {
+    listing++;
+    if (selected) resetPlayer("Choose a clip to review");
+    if (camera) updateCount();
+  }
+  if (view === "wall") wall();
+  if (view === "archive") draw();
+}
+
+async function openArchive(id, autoplay=false) {
+  chooseCamera(id);
+  navigate("archive");
+  if (autoplay) resetArchive();
+  if (!rows.length || pages.at(-1) === null) await list();
+  if (autoplay && camera?.id === id && view === "archive" && rows.length && !selected) play(rows[0]);
+}
+
+function siteButton(s) {
+  const button = el("button","");
+  button.title = s.name + " · " + label(s.state) + " · " + s.site_id;
+  button.setAttribute("aria-pressed", s === site);
+  button.append(icon("building"), el("span",s.name), el("i","","dot " + s.state));
+  button.onclick = async () => {
+    if ($("picker").open) $("picker").close();
+    await reload(s.site_id,null);
+    if (site?.site_id === s.site_id) navigate(camera ? "wall" : "manage");
+  };
+  return button;
+}
+
+async function refresh(siteId = site?.site_id, cameraId) {
   const run = ++generation;
   const data = await request("/api/sites");
   if (run !== generation) return;
-  snapshot = data;
   const oldSite = site, oldCamera = camera;
+  snapshot = data;
   site = data.sites.find(s => s.site_id === siteId) || data.sites[0];
-  camera = site?.cameras.find(c => c.id === cameraId) || site?.cameras[0];
-  const changed = oldSite?.site_id !== site?.site_id || oldCamera?.id !== camera?.id;
+  const switched = oldSite?.site_id !== site?.site_id;
+  if (switched) {
+    clearWall();
+    followFirstCamera = true;
+  }
+  camera = (!followFirstCamera && site?.cameras.find(c => c.id === (cameraId ?? camera?.id))) || site?.cameras[0];
+  const changed = switched || oldCamera?.id !== camera?.id;
   if (changed) resetArchive();
-  show("login", false);
-  show("shell", true);
-  text("sync", "Updated " + clock(data.now_ms));
+  show("login",false);
+  show("shell",true);
+  text("sync","Updated " + clock(data.now_ms));
   $("usage").max = data.quota_bytes;
   $("usage").value = data.used_bytes;
-  text("capacity", bytes(data.used_bytes) + " of " + bytes(data.quota_bytes));
+  text("capacity",bytes(data.used_bytes) + " of " + bytes(data.quota_bytes));
   notice(data.used_bytes >= data.quota_bytes * .9 ?
     "Archive near capacity. New clips that exceed the quota will stay queued on Connect." : "");
-  text("count", "· " + data.sites.length);
-  $("sites").replaceChildren(...data.sites.map(s => {
-    const button = el("button","");
-    button.title = s.name + " · " + label(s.state) + " · " + s.site_id;
-    button.setAttribute("aria-pressed", s === site);
-    button.append(icon("building"), el("span",s.name), el("i","","dot " + s.state));
-    button.onclick = () => reload(s.site_id, null);
-    return button;
-  }));
-  show("detail", site);
-  show("empty", !site);
+  text("count",data.sites.length);
+  $("sites").replaceChildren(...data.sites.map(siteButton));
+  show("detail",site);
+  show("empty",!site);
+  text("siteName",site?.name || "Sites");
+  $("statusDot").className = "dot " + (site?.state || "");
+  $("siteBtn").title = site ? label(site.state)+" · Switch site" : "Manage sites";
+  for (const name of ["wall","layout","archive","search","save"]) $(name+"Btn").disabled = !camera;
+  for (const name of ["healthBtn","queueBtn","dropped"]) show(name,camera);
+  if (!camera) navigate("manage");
   if (!site) return;
   text("name",site.name);
   $("state").replaceChildren(badge(site.state));
@@ -119,6 +254,10 @@ async function refresh(siteId = site?.site_id, cameraId = camera?.id) {
   $("revoke").disabled = site.state === "revoked";
   text("cameraCount",site.cameras.length);
   const active = site.cameras.filter(c => c.state === "recording").length;
+  const sum = field => site.cameras.reduce((total,c) => total + c[field],0);
+  text("recording", active + " recording");
+  text("queued",site.cameras.some(c=>c.reported_state) ? sum("queued_clips") + " queued" : "Queue unknown");
+  text("dropped",sum("dropped_clips") ? sum("dropped_clips")+" dropped" : "");
   text("summary", camera ? active + " recording" : "");
   show("noCameras", !camera);
   text("noCameras", ({
@@ -128,13 +267,49 @@ async function refresh(siteId = site?.site_id, cameraId = camera?.id) {
     paired:"Paired. Waiting for the first heartbeat from Connect."
   })[site.state] || "No cameras reported yet.");
   $("cameras").replaceChildren(...site.cameras.map(cameraRow));
-  show("archive",camera);
-  if (!camera) return;
-  text("source","/ " + camera.id);
-  text("clipCount", camera.clips + (camera.clips === 1 ? " clip" : " clips"));
-  if (changed || (pages.at(-1) == null && (!rows.length || oldCamera?.clips !== camera.clips)
-      && camera.clips)) await list();
+  if (!camera) { clearWall(); return; }
+  if ($("source").options.length !== site.cameras.length ||
+      site.cameras.some((c,i) => $("source").options[i].value !== c.id)) {
+    $("source").replaceChildren(...site.cameras.map(c => new Option(displayName(c.id),c.id)));
+  }
+  $("source").value = camera.id;
+  updateCount();
+  if (!oldCamera || switched) navigate("wall");
+  else if (view === "wall") wall();
+  else if (view === "archive" && (changed || (pages.at(-1) == null &&
+           (!rows.length || oldCamera?.clips !== camera.clips)))) await list();
 }
+
+$("wallBtn").onclick = () => navigate("wall");
+$("layoutBtn").onclick = () => {
+  equal = !equal;
+  $("layoutBtn").setAttribute("aria-pressed",equal);
+  navigate("wall");
+};
+$("archiveBtn").onclick = () => openArchive(camera.id);
+$("searchBtn").onclick = () => { openArchive(camera.id); $("until").focus(); };
+$("source").onchange = () => openArchive($("source").value);
+$("manageBtn").onclick = $("healthBtn").onclick = $("queueBtn").onclick = () => navigate("manage");
+$("siteBtn").onclick = () => {
+  $("choices").replaceChildren(...snapshot.sites.map(siteButton));
+  $("picker").showModal();
+};
+$("closePicker").onclick = () => $("picker").close();
+$("editSites").onclick = () => { $("picker").close(); navigate("manage"); };
+$("saveBtn").onclick = async () => {
+  const clip = selected || camera.latest_id;
+  const name = camera.id;
+  const run = playing;
+  try {
+    const data = await request(base()+"/"+clip,null,true);
+    if (run !== playing) return;
+    const link = el("a","");
+    link.download = name + "-" + clip + ".mp4";
+    link.href = URL.createObjectURL(data);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),30000);
+  } catch (e) { notice("Could not download this clip. " + e.message); }
+};
 async function reload(...args) {
   try { await refresh(...args); }
   catch (e) {
@@ -165,7 +340,7 @@ function cameraRow(c) {
   const queue = cell("Queued",c.reported_state ? c.queued_clips : "—");
   if (c.queued_clips) queue.append(el("em",bytes(c.queued_bytes)));
   cell("Dropped",c.reported_state ? c.dropped_clips : "—",c.dropped_clips > 0);
-  button.onclick = () => reload(site.site_id,c.id);
+  button.onclick = () => openArchive(c.id,true);
   return button;
 }
 const base = () => "/api/sites/" + site.site_id + "/segments";
@@ -221,19 +396,29 @@ async function play(row) {
   for (const button of $("clips").querySelectorAll("button"))
     button.setAttribute("aria-pressed",+button.dataset.id === selected);
   draw();
-  try {
-    const data = await request(base() + "/" + row.id, null, true);
+  async function load(compat) {
+    const data = await request(base()+"/"+row.id+(compat ? "/compat.mp4" : ""),null,true);
     if (run !== playing) return;
     const video = $("video");
+    if (blob) URL.revokeObjectURL(blob);
     blob = URL.createObjectURL(data);
     video.src = blob;
-    text("caption",camera.id + "  /  " + timestamp(row.start_ms) + "  ·  " + row.duration_ms/1000 + " s");
+    text("caption",displayName(camera.id) + "  /  " + timestamp(row.start_ms) + "  ·  " + row.duration_ms/1000 + " s" + (compat ? "  ·  H.264 preview" : ""));
     show("poster",false);
     show("video",true);
-    await video.play();
-  } catch (e) {
-    if (run === playing && e.name !== "NotAllowedError")
-      resetPlayer("Could not play this clip. Check browser H.264 support and retry.");
+    try { await video.play(); }
+    catch (error) {
+      if (run !== playing || error.name === "NotAllowedError" || error.name === "AbortError") return;
+      if (compat) throw error;
+      show("video",false);
+      show("poster",true);
+      text("prompt","Preparing H.264 playback…");
+      await load(true);
+    }
+  }
+  try { await load(false); }
+  catch {
+    if (run === playing) resetPlayer("Playback unavailable. Download the original clip or retry.");
   }
 }
 function bounds() {
@@ -247,7 +432,7 @@ function draw() {
   const ctx = track.getContext("2d");
   const scale = track.width/(b-a);
   for (const row of rows) {
-    ctx.fillStyle = row.id === selected ? "#a0ffed" : "#328f89";
+    ctx.fillStyle = row.id === selected ? "#ffb577" : "#e56205";
     ctx.fillRect((row.start_ms-a)*scale,3,Math.max(1,row.duration_ms*scale-1),20);
   }
   $("ticks").replaceChildren(el("span",clock(a)),el("span",clock(b)));
@@ -271,6 +456,7 @@ $("logout").onclick = () => {
   key = "";
   generation++;
   resetArchive();
+  clearWall();
   snapshot = site = camera = null;
   show("shell",false);
   show("login",true);

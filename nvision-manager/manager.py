@@ -16,7 +16,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from media import validate_clip
+from media import render, validate_clip
 from store import (Archive, CAMERA, MAX_TIME, MIB, SITE, Problem, check, existing,
                    site_for, usage, validate_heartbeat)
 
@@ -29,6 +29,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, archive, port):
         self.archive = archive
         self.key = archive.operator_key()
+        self.renders = threading.BoundedSemaphore(2)
         self.uploads = threading.BoundedSemaphore(2)
         super().__init__(("127.0.0.1", port), Handler)
 
@@ -48,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; media-src blob:; frame-ancestors 'none'; "
+                         "default-src 'self'; media-src blob:; img-src 'self' blob:; frame-ancestors 'none'; "
                          "base-uri 'none'; form-action 'none'; object-src 'none'")
         self.send_header("Referrer-Policy", "no-referrer")
         for key, value in (extra or {}).items():
@@ -185,10 +186,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, db.issue(site=action[1]))
             db.revoke(action[1])
             return self.reply(200, {})
-        match = re.fullmatch(rf"/api/sites/({SITE})/segments(?:/([1-9][0-9]{{0,18}}))?", path)
+        match = re.fullmatch(rf"/api/sites/({SITE})/segments"
+                             r"(?:/([1-9][0-9]{0,18})(?:/(preview[.]jpg|compat[.]mp4))?)?", path)
         if method == "GET" and match:
             if match[2]:
                 check(int(match[2]) < 2**63)
+                if match[3]:
+                    return self.derived(match[1], int(match[2]), match[3] == "preview.jpg")
                 return self.play(match[1], int(match[2]))
             values = parse_qs(query)
             camera = values.get("camera", [""])[0]
@@ -197,6 +201,22 @@ class Handler(BaseHTTPRequestHandler):
                   "Supply a camera ID and optional before timestamp")
             return self.reply(200, db.segments(match[1], camera, int(before)))
         raise Problem(404, "Unknown endpoint")
+
+    def derived(self, site, clip_id, preview):
+        archive = self.server.archive
+        check(self.server.renders.acquire(timeout=5), "Media renderer busy", 503)
+        try:
+            with tempfile.TemporaryFile(dir=archive.root) as src, tempfile.TemporaryFile(dir=archive.root) as dst:
+                with archive.connect() as conn:
+                    check(conn.execute("SELECT 1 FROM segments WHERE id=? AND site_id=?",
+                                       (clip_id, site)).fetchone(), "Unknown clip", 404)
+                    with conn.blobopen("segments", "media", clip_id, readonly=True) as clip:
+                        shutil.copyfileobj(clip, src, MIB)
+                size = render(src, dst, preview=preview)
+                self.headers_for(200, "image/jpeg" if preview else "video/mp4", size)
+                shutil.copyfileobj(dst, self.wfile, MIB)
+        finally:
+            self.server.renders.release()
 
     def play(self, site, clip_id):
         with self.server.archive.connect() as conn:

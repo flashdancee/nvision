@@ -30,6 +30,12 @@ The trial verified 68 unique archived clips including concurrent capture during 
 
 The 90-second outage test recovered all 60 clips queued at reconnect. Connect restarted offline with 32 queued clips. Manager held 70 distinct verified clips by the end of the run. Two more clips closed at final shutdown and remained local until the disposable test directory was removed. Both Python suites passed (20 tests total). The Chromium test exercised sign-in, playback, site switching, revocation and layout changes with synthetic media.
 
+## Camera wall and HEVC verification · 18 December 2026
+
+All eight Connect tests and 14 Manager tests passed. A synthetic 704×480 HEVC stream at 3 fps over interleaved RTSP/TCP produced independently decodable HEVC clips. Manager accepted a synthetic HEVC MP4, returned the original bytes on download and produced a JPEG preview and H.264 playback copy. The tested Chromium installation used automatic H.264 conversion for HEVC. The browser test also forced the unsupported-codec branch and compared the downloaded file with the original.
+
+The 90-second trial with this build recovered all 60 queued clips. The archive contained 68 verified clips. Four final clips remained locally queued at shutdown.
+
 ## Scope
 
 These checks cover capture, local persistence, loopback HTTP, recovery and decoding. They do not cover WAN performance, public deployment, off-site TLS infrastructure, long-term clock drift, hardware power loss, filesystem failure, production retention or a merged Frigate timeline. No browser playback or production capacity claim follows from a successful decode.

@@ -15,14 +15,9 @@ async function run() {
   try {
     const [line] = await once(manager.stdout,"data");
     const origin = new URL(line.toString().trim().split(" ").at(-1)).origin;
-    const path = join(dataDir, "video.mp4");
-    execFileSync("ffmpeg", ["-v","error","-f","lavfi","-i","testsrc2=size=704x480:rate=3","-t","4",
-                            "-c:v","libx264","-b:v","238k","-g","6","-threads","2",path]);
-    const body = readFileSync(path);
-    const sha = createHash("sha256").update(body).digest("hex");
     browser = await chromium.launch({executablePath:process.env.CHROMIUM || "/usr/bin/chromium",
       args:["--disable-background-networking","--disable-component-update","--disable-sync"]});
-    const page = await browser.newPage({viewport:{width:1360,height:900}});
+    const page = await browser.newPage({viewport:{width:1586,height:992}});
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror",err => errors.push(err.message));
@@ -45,22 +40,64 @@ async function run() {
                                                   body:JSON.stringify({code})});
     const {token} = await claim.json();
     const auth = {Authorization:"Bearer " + token};
+    const names = ["main_gate","office_entry","loading_bay","parking","warehouse","perimeter"];
     const now = Date.now();
-    const cameras = ["front","yard","entrance"].map((id,i)=>({
-      id, state:i===2?"offline":"recording", queued_clips:i===1?3:0, queued_bytes:i===1?1500000:0,
-      dropped_clips:i===2?2:0,last_capture_ms:i===2?null:now
+    const cameras = names.map((id,i)=>({
+      id, state:"recording", queued_clips:i===1?3:0, queued_bytes:i===1?1500000:0,
+      dropped_clips:0,last_capture_ms:now
     }));
-    assert.equal((await fetch(origin+"/v1/heartbeat",{method:"POST",headers:{...auth,"Content-Type":"application/json"},
-                                                     body:JSON.stringify({cameras})})).status,200);
-    for (const offset of [4,8,12,35,39,43,47]) {
-      const upload = await fetch(origin+"/v1/segments/front/"+(now-offset*1000)+"/"+sha,{
-        method:"PUT",headers:{...auth,"Content-Type":"video/mp4","X-Duration-Ms":"4000"},body
-      });
-      assert.equal(upload.status,201);
+    async function beat() {
+      assert.equal((await fetch(origin+"/v1/heartbeat",{method:"POST",headers:{...auth,"Content-Type":"application/json"},
+                                                       body:JSON.stringify({cameras})})).status,200);
     }
+    await beat();
+    const media = [];
+    for (const [i,name] of names.entries()) {
+      const path = join(dataDir,name+".mp4");
+      const scene = join(__dirname,"../nvision-connect/demo-scenes.png");
+      const codec = i===1 ? ["libx265","-x265-params","pools=none:log-level=error"] : ["libx264"];
+      execFileSync("ffmpeg",["-v","error","-loop","1","-framerate","3","-i",scene,"-t","4",
+         "-vf", "crop=600:336:"+((i%2)*768+84)+":"+(Math.floor(i/2)*342+2),
+         "-pix_fmt","yuv420p","-c:v",...codec,"-crf","17","-g","6","-threads","2",path]);
+      const body = readFileSync(path);
+      media.push(body);
+      const sha = createHash("sha256").update(body).digest("hex");
+      for (const offset of i===0 ? [4,8,12,35,39,43,47] : [4]) {
+        const upload = await fetch(origin+"/v1/segments/"+name+"/"+(now-offset*1000)+"/"+sha,{
+          method:"PUT",headers:{...auth,"Content-Type":"video/mp4","X-Duration-Ms":"4000"},body
+        });
+        assert.equal(upload.status,201);
+      }
+    }
+    await page.click("#manageBtn");
     await page.click("#reload");
-    await page.getByRole("button",{name:/front Recording/}).click();
-    await page.locator("#clips button").first().click();
+    await page.click("#wallBtn");
+    await page.waitForFunction(()=>[...document.querySelectorAll(".feed img")].filter(img=>img.naturalWidth).length===6);
+    const primary = await page.locator(".feed").first().boundingBox();
+    const secondary = await page.locator(".feed").nth(1).boundingBox();
+    assert(primary.width>secondary.width*1.9);
+    await shot("desktop");
+    await page.click("#layoutBtn");
+    assert((await page.locator(".feed").first().boundingBox()).width < primary.width);
+    await page.click("#layoutBtn");
+    await page.setViewportSize({width:390,height:860});
+    await page.mouse.move(0,0);
+    await shot("mobile");
+    await page.setViewportSize({width:1440,height:900});
+    cameras[5].state = "offline";
+    cameras[5].dropped_clips = 2;
+    await beat();
+    await page.click("#manageBtn");
+    await page.click("#reload");
+    await page.waitForSelector("#cameras .offline");
+    await shot("health");
+    cameras[5].state = "recording";
+    cameras[5].dropped_clips = 0;
+    await beat();
+    await page.click("#reload");
+    await page.waitForSelector("#cameras .offline",{state:"hidden"});
+    await page.click("#wallBtn");
+    await page.locator(".feed").first().click();
     await page.waitForFunction(() => document.querySelector("video").currentTime > 0);
     await page.locator("video").evaluate(v=>v.pause());
     assert.equal(await page.locator("#clips .gap").count(),1);
@@ -80,14 +117,42 @@ async function run() {
       await shot(String(width));
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), "overflow at "+width);
     }
+    await page.setViewportSize({width:1360,height:900});
+    await page.click("#wallBtn");
+    await page.locator(".feed").nth(1).click();
+    assert.match(await page.locator(".feed").first().textContent(),/Office entry/);
+    await page.click("#archiveBtn");
+    await page.locator("#clips button").first().click();
+    await page.waitForFunction(()=>document.querySelector("video").currentTime>0);
+    const caption = await page.locator("#caption").textContent();
+    console.log("HEVC playback used",caption.includes("H.264 preview") ? "compatibility conversion" : "native decoding");
+    await page.click("#wallBtn");
+    // Simulate a browser incapable of decoding the original HEVC track.
+    await page.evaluate(()=>{
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function() {
+        HTMLMediaElement.prototype.play = play;
+        return Promise.reject(new DOMException("Unsupported HEVC","NotSupportedError"));
+      };
+    });
+    await page.click("#archiveBtn");
+    await page.locator("#clips button").first().click();
+    await page.waitForFunction(()=>document.querySelector("video").currentTime>0 &&
+      document.querySelector("#caption").textContent.includes("H.264 preview"));
+    const download = page.waitForEvent("download");
+    await page.click("#saveBtn");
+    assert.deepEqual(readFileSync(await (await download).path()),media[1]);
+    await page.click("#manageBtn");
     await page.click("#add");
     await page.fill("#newName","Second site");
     await page.click("#confirm");
     await page.waitForSelector("#code");
     await page.click("#cancel");
     await page.waitForSelector("#archive",{state:"hidden"});
-    assert.equal(await page.locator("video").getAttribute("src"),null);
+    assert.equal(await page.locator("#video").getAttribute("src"),null);
     await page.getByRole("button",{name:"West Annex"}).click();
+    await page.waitForSelector("#wall");
+    await page.click("#manageBtn");
     await page.click("#revoke");
     await page.click("#confirm");
     await page.waitForSelector("#state .revoked");

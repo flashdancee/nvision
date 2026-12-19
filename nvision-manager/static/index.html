@@ -9,7 +9,22 @@
 </head>
 <body>
 <svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="mark" viewBox="0 0 36 36"><path fill="currentColor" stroke="none" d="M2 30V6h5l12 16V6h5v24h-5L7 14v16zm24-11V6h8z"/></symbol>
+  <symbol id="mark" viewBox="0 0 32 32">
+    <g stroke="none" fill="currentColor">
+      <path id="petal" stroke="#161616" stroke-width=".95" d="M12.54 10 17.68 1.09A15 15 0 0 1 29.75 10Z"/>
+      <use href="#petal" transform="rotate(60 16 16)"/>
+      <use href="#petal" transform="rotate(120 16 16)"/>
+      <use href="#petal" transform="rotate(180 16 16)"/>
+      <use href="#petal" transform="rotate(240 16 16)"/>
+      <use href="#petal" transform="rotate(300 16 16)"/>
+    </g>
+  </symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+  <symbol id="searchIcon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.6"/><path d="m16 16 6 6"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v5h18v-5"/></symbol>
+  <symbol id="settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m10 2-.7 2.6-2 .9-2.5-1.1-2 3.5 2 1.9v4.4l-2 1.9 2 3.5 2.5-1.1 2 .9.7 2.6h4l.7-2.6 2-.9 2.5 1.1 2-3.5-2-1.9V9.8l2-1.9-2-3.5-2.5 1.1-2-.9L14 2Z"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3M6 9l6-6 6 6M3 21h18"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="building" viewBox="0 0 24 24"><path d="M3 21h18M5 21V4q0-1 1-1h8q1 0 1 1v17m0-12h4q1 0 1 1v11M9 7h2m-2 4h2m-2 4h2"/></symbol>
   <symbol id="camera" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></symbol>
   <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6m-12 10v-6h6M4 9a8.5 8.5 0 0 1 16-1l1 2M3 14l1 2a8.5 8.5 0 0 0 16-1"/></symbol>
@@ -21,7 +36,7 @@
   <div class="cover">
     <div class="lens"></div>
     <div class="brand"><svg><use href="#mark"/></svg>nvision <span>Manager</span></div>
-    <div class="coverText"><small>PRIVATE LAB</small><h1>Site operations</h1>
+    <div class="coverText"><small>LOCAL ARCHIVE</small><h1>Camera dashboard</h1>
       <p>Monitor camera health, check upload queues and review archived footage.</p></div>
   </div>
   <form id="loginForm">
@@ -36,26 +51,28 @@
   </form>
 </section>
 <div id="shell" hidden>
-  <aside>
-    <div class="brand"><svg><use href="#mark"/></svg>nvision <span>Manager</span></div>
-    <div class="between"><small>SITES <span id="count"></span></small><button id="add" title="Create site">＋ New site</button></div>
-    <nav id="sites" aria-label="Sites"></nav>
-    <div id="storage">
-      <div class="row"><svg><use href="#disk"/></svg>Archive storage</div>
-      <progress id="usage" value="0" max="100"></progress>
-      <div id="capacity"></div>
-    </div>
+  <aside aria-label="Navigation">
+    <svg class="logo" aria-label="nvision"><use href="#mark"/></svg>
+    <button id="wallBtn" title="Camera wall" aria-label="Camera wall"><svg><use href="#camera"/></svg></button>
+    <button id="layoutBtn" title="Toggle equal grid" aria-label="Toggle equal grid"><svg><use href="#grid"/></svg></button>
+    <button id="archiveBtn" title="Recordings" aria-label="Recordings"><svg><use href="#film"/></svg></button>
+    <button id="searchBtn" title="Find a recording" aria-label="Find a recording"><svg><use href="#searchIcon"/></svg></button>
+    <button id="saveBtn" title="Download original clip" aria-label="Download original clip"><svg><use href="#download"/></svg></button>
+    <button id="manageBtn" title="Manage sites" aria-label="Manage sites"><svg><use href="#settings"/></svg></button>
+    <button id="logout" title="Lock console" aria-label="Lock console"><svg><use href="#lock"/></svg></button>
   </aside>
   <main>
-    <header>
-      <div class="row"><span class="dot"></span>Local operator</div>
-      <div class="row"><span id="sync"></span>
-        <button id="reload" aria-label="Refresh status"><svg><use href="#refresh"/></svg></button>
-        <button id="logout"><svg><use href="#lock"/></svg>Lock</button>
-      </div>
-    </header>
     <div id="notice" role="alert" hidden></div>
-    <div class="workspace">
+    <section id="wall" aria-label="Latest saved frames" hidden></section>
+    <div id="manage" class="workspace" hidden>
+      <header class="between">
+        <div class="row"><svg><use href="#building"/></svg><h2>Sites <span id="count"></span></h2></div>
+        <div class="row"><span id="sync"></span>
+          <button id="reload" aria-label="Refresh status"><svg><use href="#refresh"/></svg></button>
+          <button id="add" class="primary">＋ New site</button>
+        </div>
+      </header>
+      <nav id="sites" aria-label="Sites"></nav>
       <section id="empty" hidden>
         <div class="tile"><svg><use href="#building"/></svg></div>
         <h1>Add your first site</h1>
@@ -76,9 +93,16 @@
           <div id="cameras"></div>
           <p class="empty" id="noCameras"></p>
         </div>
-        <section id="archive">
+      </section>
+      <div id="storage" class="card">
+        <div class="row"><svg><use href="#disk"/></svg>Archive storage</div>
+        <progress id="usage" value="0" max="100"></progress>
+        <div id="capacity"></div>
+      </div>
+    </div>
+    <section id="archive" class="workspace" hidden>
           <div class="between">
-            <h2>Archive <span id="source"></span></h2>
+            <div class="row"><h2>Recordings</h2><select id="source" aria-label="Camera"></select></div>
             <form class="row" id="search">
               <span id="clipCount"></span>
               <input type="datetime-local" id="until" aria-label="Local date and time" required>
@@ -107,11 +131,21 @@
             </div>
           </div>
           <p class="hint">Saved times come from decoded clips. The timeline shows declared clip intervals, which can include missing frames.</p>
-        </section>
-      </section>
-    </div>
+    </section>
   </main>
+  <footer>
+    <button id="siteBtn" title="Switch or manage sites"><i id="statusDot" class="dot"></i><span id="siteName">Sites</span><svg><use href="#down"/></svg></button>
+    <button id="healthBtn" title="Camera health"><span id="recording"></span></button>
+    <button id="queueBtn" title="Upload status"><svg><use href="#upload"/></svg><span id="queued"></span></button>
+    <span id="dropped"></span>
+    <span class="brand"><svg><use href="#mark"/></svg>nvision</span>
+  </footer>
 </div>
+<dialog id="picker">
+  <h2>Switch site</h2>
+  <nav id="choices" aria-label="Switch site"></nav>
+  <div class="between"><button id="editSites">Manage sites</button><button id="closePicker">Close</button></div>
+</dialog>
 <dialog id="modal">
   <form id="actionForm">
     <h2 id="actionTitle"></h2><p id="actionText"></p>

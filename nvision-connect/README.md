@@ -1,8 +1,10 @@
 # nvision Connect
 
-Connect records H.264 cameras at a site and sends closed, independently playable MP4s to the [Manager v1 archive](../CONNECTOR-API.md). Capture continues during an uplink outage. Recovered clips retain their original capture times. The archive is separate from Frigate and does not fill gaps in its recording index.
+Connect records H.264 (AVC) and H.265 (HEVC) cameras at a site and sends closed, independently playable MP4s to the [Manager v1 archive](../CONNECTOR-API.md). Capture continues during an uplink outage. Recovered clips retain their original capture times. The archive is separate from Frigate and does not fill gaps in its recording index.
 
-This is a **Linux lab pilot**. Use Python 3.11 or newer and FFmpeg with ffprobe, RTSP, concat, the segment and MP4 muxers, and an H.264 decoder. The demo and tests also need lavfi and libx264. There are no pip dependencies. Use a local filesystem with working file locks, atomic rename and fsync. Keep the site clock synchronized.
+This is a **Linux lab pilot**. Use Python 3.11 or newer and FFmpeg with ffprobe, RTSP, concat, the segment and MP4 muxers, and a decoder for your camera codec. The demo needs lavfi and libx264. Tests also require libx265. There are no pip dependencies. Use a local filesystem with working file locks, atomic rename and fsync. Keep the site clock synchronized.
+
+For the six-scene camera wall, run `python3 demo.py` from the project root. The `add` command also accepts `--scene` with one of `main_gate`, `office_entry`, `loading_bay`, `parking`, `warehouse` or `perimeter`. Each scene comes from a generated still. Use `--demo` for a moving test pattern.
 
 ## Quick start with two synthetic cameras
 
@@ -45,7 +47,7 @@ Stop Connect before changing configuration. Use an unused camera ID matching `[a
 python3 nvision-connect/connect.py --state "$state" add entrance
 ```
 
-Enter the entire RTSP URL at the hidden prompt, or redirect a private file containing a single line to stdin. Use a dedicated read-only account and a trusted camera LAN. Percent-encode spaces, non-ASCII characters, quotes, backslashes and reserved characters in credentials. Connect accepts `rtsp://` over TCP and copies the first video stream. Select an H.264 substream with regular keyframes. Audio, other tracks and input metadata are omitted. No camera settings are changed.
+Enter the entire RTSP URL at the hidden prompt, or redirect a private file containing a single line to stdin. Use a dedicated read-only account and a trusted camera LAN. Percent-encode spaces, non-ASCII characters, quotes, backslashes and reserved characters in credentials. Connect accepts `rtsp://` over TCP and copies the first video stream. Select an H.264 or HEVC stream with regular keyframes. Audio, other tracks and input metadata are omitted. No camera settings are changed.
 
 The CLI stores the source during `add`. Connection and decoding start on `run`. One camera can reconnect while others continue. Camera addition, pairing and a second run are locked out while Connect owns the state. Camera removal, source replacement, ONVIF discovery, transcoding and live view are outside this pilot.
 
@@ -71,7 +73,7 @@ A local recording state says nothing about remote availability. Compare the Mana
 
 ## Timing, recovery and limits
 
-- FFmpeg closes on keyframes. ffprobe decodes each MP4 and checks H.264, the leading keyframe, duration, increasing timestamps and long freezes. Clips exceeding 120 seconds, 64 MiB, the local budget per file or the validation timeout are rejected. Frame gaps above three median frame intervals, with a threshold clamped to 1–2 seconds, fail validation. This is a heuristic for ordinary surveillance feeds. Very slow or damaged streams may be rejected. The tests cannot certify uninterrupted coverage.
+- FFmpeg closes on keyframes. ffprobe decodes each MP4 and checks for H.264 or HEVC, the leading keyframe, duration, increasing timestamps and long freezes. Clips exceeding 120 seconds, 64 MiB, the local budget per file or the validation timeout are rejected. Frame gaps above three median frame intervals, with a threshold clamped to 1–2 seconds, fail validation. This is a heuristic for ordinary surveillance feeds. Very slow or damaged streams may be rejected. The tests cannot certify uninterrupted coverage.
 - Start time is estimated from local close time minus media duration. Within one capture session, keyframe timestamps preserve spacing and avoid accumulating rounding error. Connect reanchors when the wall estimate differs by over 750 ms. Network buffering, reconnects, changes to the site clock and variable final frame durations can leave gaps or overlaps. Source UTC and frame-perfect time are unavailable. A restart interrupts capture.
 - A finalized filename records camera ID, start, duration and SHA-256. Files are synced and atomically renamed. Restart scans them and attempts to validate unfinished `.part` files. A broken tail is counted and discarded. Delivery alternates newer and older queued files. Only 201 and 200 release acknowledged media. Lost replies resend the original body and identity. Connection and server errors back off to 30 seconds. A recovered heartbeat can wake the uploader sooner. Individual conflicts and invalid requests wait 60 seconds while other clips proceed.
 - The spool limit is shared across cameras and covers finalized media. On overflow the oldest queued file in insertion order is evicted, skipping the active upload. A newer clip can be lost if the pinned file leaves too little room. Reserve extra disk for state, filesystem overhead, in-progress files and pending validation. Each FFmpeg output file has a hard size limit of the smaller of 64 MiB and the spool budget. Keep free space above the queue limit. Disk failure can stop the service.
@@ -79,11 +81,11 @@ A local recording state says nothing about remote availability. Compare the Mana
 
 ## Verification
 
-From `nvision-connect/` run the seven synthetic tests and the optional sibling Manager trial. Both require permission to open loopback sockets. They use disposable state and do not access configured cameras.
+From `nvision-connect/` run the eight synthetic tests and the optional sibling Manager trial. Both require permission to open loopback sockets. They use disposable state and do not access configured cameras.
 
 ```sh
 python3 -B -m unittest -v
 python3 -B smoke.py --outage 90
 ```
 
-The tests cover a generated RTSP/TCP feed, multiple cameras, timing and standalone decode, secret handling, lost acknowledgments, HTTP rejection, overflow, corrupt partial files, SIGKILL recovery and SIGTERM. The smoke trial stops the actual Manager, restarts Connect halfway through the outage, then checks capture keys, durations, hashes and decodability after recovery. It reads its own temporary Manager database for reconciliation. See [lab results](TESTS.md).
+The tests cover generated H.264 and HEVC RTSP/TCP feeds, multiple cameras, timing and standalone decode, secret handling, lost acknowledgments, HTTP rejection, overflow, corrupt partial files, SIGKILL recovery and SIGTERM. The smoke trial stops the actual Manager, restarts Connect halfway through the outage, then checks capture keys, durations, hashes and decodability after recovery. It reads its own temporary Manager database for reconciliation. See [lab results](TESTS.md).

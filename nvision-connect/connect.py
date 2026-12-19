@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-from capture import capture, playlist
+from capture import SCENES, capture, playlist
 from manager import Manager
 from spool import MIB, Spool, read_json, write_json
 
@@ -29,7 +29,9 @@ def arguments():
     pair.add_argument("--replace", action="store_true", help="rotate credentials for the same site")
     add = subs.add_parser("add", help="read an RTSP URL from stdin")
     add.add_argument("camera")
-    add.add_argument("--demo", action="store_true", help="generate a local H.264 test pattern")
+    synthetic = add.add_mutually_exclusive_group()
+    synthetic.add_argument("--scene", choices=SCENES, help="encode a synthetic campus still")
+    synthetic.add_argument("--demo", action="store_true", help="generate a local H.264 test pattern")
     run = subs.add_parser("run", help="capture, spool and upload until SIGINT or SIGTERM")
     run.add_argument("--segment-seconds", default=3, type=int, choices=range(1, 61), metavar="1..60")
     run.add_argument("--spool-mib", default=512, type=int)
@@ -71,7 +73,9 @@ def add(args, cameras):
     if args.camera in cameras:
         raise SystemExit("Camera already configured")
     source = None
-    if not args.demo:
+    if args.scene:
+        source = {"scene": args.scene}
+    elif not args.demo:
         source = secret("RTSP URL")
         try:
             playlist(source)

@@ -63,7 +63,7 @@ def inspect_media(path):
     data = json.loads(result.stdout)
     duration = float(data["format"]["duration"])
     frames = data["frames"]
-    if (result.stderr or len(data["streams"]) != 1 or data["streams"][0]["codec_name"] != "h264"
+    if (result.stderr or len(data["streams"]) != 1 or data["streams"][0]["codec_name"] not in ("h264", "hevc")
             or not 0 < duration <= 120 or not frames[0]["key_frame"]):
         raise ValueError
     times = [float(frame["best_effort_timestamp_time"]) for frame in frames]

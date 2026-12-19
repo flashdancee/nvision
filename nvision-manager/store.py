@@ -236,7 +236,7 @@ class Archive:
                     state = "revoked"
                 cameras = {c["id"]: dict(c) for c in db.execute(
                     """SELECT id,state,queued_clips,queued_bytes,dropped_clips,last_capture_ms
-                       FROM cameras WHERE site_id=?""", (site,))}
+                       FROM cameras WHERE site_id=? ORDER BY rowid""", (site,))}
                 for clip in db.execute("""SELECT camera,COUNT(*) AS clips,
                                          MAX(start_ms+duration_ms) AS last_clip_ms,
                                          MAX(CASE WHEN id>? THEN start_ms+duration_ms END) AS current_end
@@ -245,7 +245,12 @@ class Archive:
                     cam = cameras.setdefault(clip["camera"], dict(
                         id=clip["camera"], state="archive", queued_clips=0, queued_bytes=0,
                         dropped_clips=0, last_capture_ms=None))
-                    cam.update(clips=clip["clips"], last_clip_ms=clip["last_clip_ms"],
+                    latest = db.execute("""SELECT id,start_ms FROM segments
+                                           WHERE site_id=? AND camera=?
+                                           ORDER BY start_ms DESC LIMIT 1""",
+                                        (site, clip["camera"])).fetchone()
+                    cam.update(latest_id=latest["id"], latest_start_ms=latest["start_ms"],
+                               clips=clip["clips"], last_clip_ms=clip["last_clip_ms"],
                                current_end=clip["current_end"])
                 for cam in cameras.values():
                     cam.setdefault("clips", 0)
@@ -262,7 +267,7 @@ class Archive:
                         elif now - end > STALE_MS:
                             cam["state"] = "stale"
                 sites.append(dict(site_id=site, name=row["name"], state=state, heartbeat_ms=heartbeat,
-                                  cameras=[cameras[k] for k in sorted(cameras)]))
+                                  cameras=list(cameras.values())))
             return dict(sites=sites, used_bytes=usage(db), now_ms=now)
 
     def segments(self, site, camera, before):

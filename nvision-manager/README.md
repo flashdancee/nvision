@@ -2,11 +2,21 @@
 
 A local operator console and archive for [nvision Connect](../nvision-connect/) on one Linux host. The Manager binds **127.0.0.1 only**. It does not request camera credentials, ingest RTSP, write Frigate databases or import recordings into Frigate. Use synthetic footage in this pilot.
 
-[Desktop preview](docs/desktop.png) · [Mobile preview](docs/mobile.png) · [Connector protocol](../CONNECTOR-API.md)
+![Six-camera priority wall with simulated footage](docs/desktop.png)
+
+[Mobile wall](docs/mobile.png) · [Recordings](docs/archive.png) · [Camera health](docs/health.png) · [Connector protocol](../CONNECTOR-API.md)
+
+## Use the dashboard
+
+- **Camera wall** shows the first frame of each camera’s most recent saved clip. Select a tile to prioritize it, then select it again to open playback. The stacked layers button toggles an equal grid. A preview may crop edges to fill its tile. Open the recording to see the full frame.
+- **Recordings** opens the selected camera’s clip list and timeline. Use the magnifying glass to focus the date and time field. Download saves the selected clip, or the latest clip if none is playing.
+- **Manage sites** opens pairing, camera health and capacity. The bottom bar switches sites and links to camera status. Use the lock to end the session.
+
+Manager accepts H.264 (AVC) and H.265 (HEVC) video. It attempts native playback first. If the browser rejects the original, FFmpeg can create an H.264 playback copy using libx264. This uses temporary disk space and CPU. Download and archive bytes remain unchanged.
 
 ## Run a synthetic site
 
-Run shell commands from the **nvision project root**. You need Linux with procfs, Python 3.11+ with SQLite and the FFmpeg tools `ffmpeg` and `ffprobe`. The synthetic source uses libx264. Use a browser with H.264 MP4 support. No Python packages, Node runtime or frontend build are required to serve the console.
+Run shell commands from the **nvision project root**. You need Linux with procfs, Python 3.11+ with SQLite and the FFmpeg tools `ffmpeg` and `ffprobe`. Use an FFmpeg build with decoders for your camera codecs and the MJPEG encoder for thumbnails. The synthetic source and playback conversion use libx264. Use a browser with H.264 MP4 support. No Python packages, Node runtime or frontend build are required to serve the console.
 
 Start Manager in one terminal.
 
@@ -73,9 +83,13 @@ The following operator routes require `Authorization: Bearer <contents of operat
 | POST /api/sites/SITE_ID/pair | Issue a replacement code. |
 | POST /api/sites/SITE_ID/revoke | Revoke active and pending credentials. |
 | GET /api/sites/SITE_ID/segments?camera=front | Returns `segments` with id, camera, start_ms, duration_ms, sha256 and bytes. For another page, pass the optional response field `before` as `&before=TIMESTAMP`, an exclusive upper bound on start time. |
+| GET /api/sites/SITE_ID/segments/ID/preview.jpg | JPEG of the first frame. Camera status includes `latest_id` and `latest_start_ms` when footage exists. |
+| GET /api/sites/SITE_ID/segments/ID/compat.mp4 | Temporary H.264 playback copy. The source clip stays in its original codec. |
 | GET /api/sites/SITE_ID/segments/ID | Returns the scoped MP4. Supports a single byte range. The console downloads one selected clip into a temporary browser object URL. |
 
-The server stages at most two concurrent uploads in anonymous files, each limited to 64 MiB. It checks the body digest, MP4 file type, single H.264 video stream, duration of 1–120000 ms and agreement with probe duration within 1 ms. It then decodes with FFmpeg, requiring at least one frame. The probe and decode each have a 20-second timeout. Heavy clips can time out at Connect first. Retried delivery is safe.
+Two rendering jobs can run concurrently. The frame extraction timeout is 10 seconds and the playback conversion timeout is 45 seconds. FFmpeg fits derivatives inside 1280×1080. A conversion timeout or missing encoder can prevent playback. Download the original to use another player.
+
+The server stages at most two concurrent uploads in anonymous files, each limited to 64 MiB. It checks the body digest, MP4 file type, single H.264 or HEVC video stream, duration of 1–120000 ms and agreement with probe duration within 1 ms. It then decodes with FFmpeg, requiring at least one frame. The probe and decode each have a 20-second timeout. Heavy clips can time out at Connect first. Retried delivery is safe.
 
 Manager commits the payload and metadata together in `manager.sqlite` with WAL and full synchronization. A write transaction rechecks active credentials, available capacity and the unique site/camera/start tuple. HTTP 201 acknowledges commit. An identical retry returns 200 even at full capacity. Different bytes or duration at the same tuple return 409. Invalid credentials return 401, invalid media returns 422 and excess quota returns 507. A busy validator can return 503. Connect should retain unacknowledged media subject to its own spool limit.
 
@@ -89,8 +103,8 @@ This pilot uses plain HTTP on loopback, a single trusted operator and unencrypte
 python3 -m unittest discover -s nvision-manager -v
 ```
 
-The suite uses disposable state, ephemeral loopback ports and synthetic video. It covers claim races and expiry, token rotation, revocation during validation, duplicate and conflicting uploads, malformed and incomplete media, quota races, process loss after acknowledgment, site isolation, ranges, pagination and heartbeat transitions. The sibling client test runs when `nvision-connect/manager.py` is present.
+Install FFmpeg with both libx264 and libx265 for the test fixtures. The suite uses disposable state, ephemeral loopback ports and synthetic video. It covers claim races and expiry, token rotation, revocation during validation, duplicate and conflicting uploads, malformed and incomplete media, quota races, process loss after acknowledgment, site isolation, ranges, pagination and heartbeat transitions. The sibling client test runs when `nvision-connect/manager.py` is present.
 
-For an optional browser pass, make Playwright available to Node and run `node nvision-manager/browser-test.cjs`. It uses `/usr/bin/chromium` by default, or set `CHROMIUM` to a compatible executable. It exercises real playback, time filtering, site changes and credential management at desktop and mobile viewport sizes.
+For an optional browser pass, make Playwright available to Node and run `node nvision-manager/browser-test.cjs`. It uses `/usr/bin/chromium` by default, or set `CHROMIUM` to a compatible executable. It exercises the camera wall, H.264 playback, HEVC fallback, byte-identical downloads, time filtering, site changes and credential management at desktop and mobile viewport sizes. Set `SCREENSHOTS=1` to capture local previews.
 
 The optional recovery test `python3 nvision-connect/smoke.py --outage 24` runs two demo cameras, interrupts Manager, restarts Connect while offline, then verifies queued clips after recovery. The short lab exercise does not test physical power loss or an extended WAN outage.

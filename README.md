@@ -1,16 +1,16 @@
 # nvision
 
-**Keep recording when the archive goes offline.** nvision is a Linux prototype for recording H.264 cameras, buffering clips locally and playing them back in a browser. Start with two generated video feeds. You don't need a camera, a cloud account or a GPU.
+**Record H.264 and H.265 (HEVC) cameras on Linux.** Browse saved footage by capture time, check camera health and recover queued clips after an archive outage.
 
-[Try the demo](#try-the-demo) · [Simulate an outage](#simulate-an-outage) · [Connect](nvision-connect/README.md) · [Manager](nvision-manager/README.md) · [Protocol](CONNECTOR-API.md)
+[Try the demo](#try-the-demo) · [Connect a camera](nvision-connect/README.md#configure-an-existing-camera) · [Manager guide](nvision-manager/README.md) · [Outage test](#simulate-an-outage) · [Protocol](CONNECTOR-API.md)
 
-![Manager showing the last capture, pending uploads, dropped clips and a playback timeline with a gap](nvision-manager/docs/desktop.png)
+![The nvision camera wall with Main gate selected, five other views, recording count and upload queue](nvision-manager/docs/desktop.png)
 
-*Manager with synthetic footage. The capture time, last saved clip and queue tell you whether a camera has stopped or delivery is falling behind.* [Mobile view](nvision-manager/docs/mobile.png)
+The wall shows the **latest saved frame** for each camera. Select a tile to give it priority, select it again to review footage, or switch to an equal grid. The timestamps show when the clips began. The wall refreshes every five seconds while visible.
 
 ## Try the demo
 
-Use a Linux machine with Python 3.11 or newer, SQLite support, FFmpeg with ffprobe, lavfi and libx264, and an H.264-capable browser. No pip packages or frontend build are required.
+Use Linux, Python 3.11+ with SQLite, and FFmpeg with ffprobe, lavfi and libx264. No camera, cloud account, GPU or frontend build is required.
 
 ```sh
 git clone https://github.com/flashdancee/nvision.git
@@ -18,47 +18,76 @@ cd nvision
 python3 demo.py
 ```
 
-1. Open the local address printed in the terminal. The port changes each run.
-2. Run the displayed `cat` command in another terminal to read the temporary operator key. Paste it into the local sign-in form.
-3. Select **Demo site** and either **front** or **yard**. Wait a few seconds, then select a saved clip to play it.
-4. Press **Ctrl+C** in the first terminal to stop both processes and remove the demo archive and credentials.
+1. Open the loopback address printed in the terminal. The port changes on each run.
+2. Run the displayed `cat` command in a second terminal. Paste the temporary operator key into the sign-in form.
+3. Allow a few seconds for six cameras to deliver their first clips. Choose **Main gate** to play a saved clip.
+4. Press **Ctrl+C** to stop both services and remove the temporary credentials and footage.
 
-The demo uses a temporary directory, a 256 MiB archive quota and a 64 MiB queue. Follow the [manual setup](nvision-connect/README.md#quick-start-with-two-synthetic-cameras) to keep state across restarts.
+The demo encodes six AI-generated still scenes as short MP4 clips. For two moving test patterns, run `python3 demo.py --patterns`. The screenshots here come from the running UI with synthetic clips and simulated status reports. The [manual setup](nvision-connect/README.md#quick-start-with-two-synthetic-cameras) keeps state across restarts.
+
+## Find and download footage
+
+![Recordings view with the selected gate clip, a 19-second gap in the list and a matching break in the timeline](nvision-manager/docs/archive.png)
+
+Choose a camera and local time to find recordings. The break in this timeline marks **19 seconds between saved clips**. A clip that arrives late appears at its original capture time. Download retrieves the original MP4, including when the browser played a converted copy.
+
+| Camera input | What Manager stores | Browser playback |
+| --- | --- | --- |
+| H.264 / AVC | Original H.264 video in MP4 | Play directly in an H.264-capable browser. |
+| H.265 / HEVC | Original HEVC video in MP4 | Try native playback first. If unsupported, Manager uses FFmpeg and libx264 for a temporary H.264 copy. |
+
+Connect copies the first video stream over RTSP/TCP and omits audio. Use regular keyframes and an FFmpeg build that decodes the camera codec. Conversion takes CPU and time, particularly on large clips.
+
+## Check a site
+
+<table>
+<tr>
+<td width="70%" valign="top">
+
+![Manager showing queued uploads for the office entry and a perimeter camera offline with two dropped clips](nvision-manager/docs/health.png)
+
+**Camera health** · The office camera has three clips queued. The perimeter camera is offline with two drops. Compare the last local capture with the newest saved clip to see where delivery stopped.
+
+**Managing sites** · Use the gear to pair or revoke a connector, check archive capacity or inspect the latest heartbeat. Switch sites from the bottom bar.
+
+</td>
+<td width="30%" valign="top">
+
+![Mobile camera wall with navigation across the top and the priority camera above five other previews](nvision-manager/docs/mobile.png)
+
+</td>
+</tr>
+</table>
 
 ## How it works
 
-```text
-H.264 cameras or generated feeds
-          │
-          ▼
-   Connect + FFmpeg ──► Local disk queue
-                               │  MP4 uploads with original capture times
-                               ▼
-                        Manager + SQLite ──► Browser playback
+```mermaid
+flowchart LR
+  A["RTSP cameras<br/>H.264 or HEVC"] --> B["Connect<br/>FFmpeg"]
+  B --> C["Local disk queue"]
+  C -->|MP4 + capture time| D["Manager<br/>SQLite archive"]
+  D --> E["Camera wall<br/>and playback"]
+  D -.->|Commit confirmed| C
 ```
 
-**Connect** closes clips at keyframes, checks that each clip decodes, and queues it on disk. If Manager is unavailable, the queue survives a connector restart. A full queue can drop footage. Its drop counter helps you spot that loss.
+**Connect** validates each completed clip and queues it on local disk. If Manager goes offline, the queue survives a connector restart. A full queue can drop footage.
 
-**Manager** pairs each site with a single-use code. It commits media with its metadata and acknowledges duplicate uploads so a lost response can be retried. Review footage by capture time even when it arrived late. A gap during a camera or recorder outage cannot be reconstructed from missing frames.
+**Manager** pairs a site with a one-use code, verifies the uploaded video and commits the media and metadata together. Retrying a clip after a lost acknowledgment leaves one copy in the archive. Missing frames cannot be recovered from a camera that stopped recording.
 
 ## Simulate an outage
 
-Run this independently of the demo. It creates its own temporary archive and two generated cameras.
+Run this independently of the demo. It creates a disposable archive and two synthetic cameras.
 
 ```sh
 python3 nvision-connect/smoke.py --outage 90
 ```
 
-The test stops Manager, restarts Connect halfway through the outage and restores Manager. Expect connection warnings while it is offline. The final report counts queued clips recovered and checks unique capture times, file hashes and decoded durations. [Read the test results and limits](nvision-connect/TESTS.md).
+The test stops Manager, restarts Connect halfway through the outage and restores Manager. Expect connection warnings while it is offline. The final report checks queued clips against their original times, hashes and decoded durations. [Read the test results](nvision-connect/TESTS.md).
 
 ## Deployment limits
 
-This is a single-operator lab build. Manager listens only on loopback. Keep it private. The operator key can access every site. The connector stores credentials in local files, and recordings are unencrypted. There is no automatic retention or public access gateway. Review [security and data handling](SECURITY.md) before connecting a test camera.
+This is a **single-operator, loopback-only pilot**. The operator key can access every site. Connector credentials and local recordings are unencrypted. There is no automatic retention or public gateway. Review [security and data handling](SECURITY.md) before connecting a test camera.
 
-The archive runs independently of Frigate. It has no live view, object detection or Frigate timeline integration. FFmpeg is installed separately.
+The archive runs independently of Frigate. Live streaming, object detection and Frigate timeline integration are outside this build.
 
-## Contributing
-
-Start with the [test commands](CONTRIBUTING.md) and [connector protocol](CONNECTOR-API.md). Use synthetic footage in reports and pull requests.
-
-[MIT license](LICENSE)
+[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)

@@ -264,6 +264,31 @@ assert m.request('/v1/heartbeat', {'cameras':[dict(id='front',state='recording',
             self.assertEqual(self.push(), 401)
         self.assertEqual(self.db.status()["used_bytes"], 0)
 
+    def test_hevc_and_scoped_browser_media(self):
+        other, _ = self.enroll("Other")
+        path = self.root / "hevc.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.video), "-c:v", "libx265",
+                        "-x265-params", "pools=none:log-level=error", str(path)], check=True)
+        body = path.read_bytes()
+        self.assertEqual(self.push(data=body), 201)
+        self.assertEqual(self.push(data=body), 200)
+        self.assertEqual(self.push(start=self.start-4000), 201)
+        cam = self.db.status()["sites"][0]["cameras"][0]
+        self.assertEqual((cam["latest_id"], cam["latest_start_ms"]), (1, self.start))
+        for variant in ("preview.jpg", "compat.mp4"):
+            suffix = "/1/" + variant
+            self.assertEqual(self.get(suffix, other)[0], 404)
+            self.assertEqual(self.api("GET", f"/api/sites/{self.site}/segments" + suffix, self.token)[0], 401)
+            status, content = self.get(suffix)
+            self.assertEqual(status, 200)
+            result = self.root / variant
+            result.write_bytes(content)
+            codec = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                             "stream=codec_name", "-of", "csv=p=0", str(result)])
+            self.assertEqual(codec.strip(), b"mjpeg" if variant.endswith("jpg") else b"h264")
+        self.assertEqual(self.get("/1"), (200, body))
+        self.assertEqual(self.db.status()["used_bytes"], len(body) + len(self.body))
+
     def test_invalid_media_and_headers(self):
         for content in (b"garbage", self.other, self.body[:len(self.body)//2]):
             self.assertEqual(self.push(data=content), 422)
