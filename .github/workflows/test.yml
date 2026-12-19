@@ -1,0 +1,20 @@
+name: Synthetic camera tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Test Manager
+        run: python3 -m unittest discover -s nvision-manager -v
+      - name: Test Connect
+        run: python3 -m unittest discover -s nvision-connect -v
+      - name: Exercise an outage and recovery
+        run: python3 nvision-connect/smoke.py --outage 24

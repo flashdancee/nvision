@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>nvision Manager</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="mark" viewBox="0 0 36 36"><path fill="currentColor" stroke="none" d="M2 30V6h5l12 16V6h5v24h-5L7 14v16zm24-11V6h8z"/></symbol>
+  <symbol id="building" viewBox="0 0 24 24"><path d="M3 21h18M5 21V4q0-1 1-1h8q1 0 1 1v17m0-12h4q1 0 1 1v11M9 7h2m-2 4h2m-2 4h2"/></symbol>
+  <symbol id="camera" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6m-12 10v-6h6M4 9a8.5 8.5 0 0 1 16-1l1 2M3 14l1 2a8.5 8.5 0 0 0 16-1"/></symbol>
+  <symbol id="disk" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></symbol>
+  <symbol id="film" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
+</svg>
+<section id="login">
+  <div class="cover">
+    <div class="lens"></div>
+    <div class="brand"><svg><use href="#mark"/></svg>nvision <span>Manager</span></div>
+    <div class="coverText"><small>PRIVATE LAB</small><h1>Site operations</h1>
+      <p>Monitor camera health, check upload queues and review archived footage.</p></div>
+  </div>
+  <form id="loginForm">
+    <div class="tile"><svg><use href="#lock"/></svg></div>
+    <h1>Operator access</h1>
+    <p>Use the key from <code>operator.key</code> in your Manager data directory.</p>
+    <label for="key">Operator key</label>
+    <input id="key" type="password" required autocomplete="off" autofocus>
+    <p id="loginError" class="error" role="alert"></p>
+    <button class="primary">Unlock console</button>
+    <p class="hint">The key stays in memory until you lock or reload this tab.</p>
+  </form>
+</section>
+<div id="shell" hidden>
+  <aside>
+    <div class="brand"><svg><use href="#mark"/></svg>nvision <span>Manager</span></div>
+    <div class="between"><small>SITES <span id="count"></span></small><button id="add" title="Create site">＋ New site</button></div>
+    <nav id="sites" aria-label="Sites"></nav>
+    <div id="storage">
+      <div class="row"><svg><use href="#disk"/></svg>Archive storage</div>
+      <progress id="usage" value="0" max="100"></progress>
+      <div id="capacity"></div>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <div class="row"><span class="dot"></span>Local operator</div>
+      <div class="row"><span id="sync"></span>
+        <button id="reload" aria-label="Refresh status"><svg><use href="#refresh"/></svg></button>
+        <button id="logout"><svg><use href="#lock"/></svg>Lock</button>
+      </div>
+    </header>
+    <div id="notice" role="alert" hidden></div>
+    <div class="workspace">
+      <section id="empty" hidden>
+        <div class="tile"><svg><use href="#building"/></svg></div>
+        <h1>Add your first site</h1>
+        <p>Create a site to get a one-time code for nvision Connect.</p>
+        <button class="primary" id="first">Create site</button>
+      </section>
+      <section id="detail" hidden>
+        <div class="between top">
+          <div>
+            <div class="row title"><h1 id="name"></h1><span id="state"></span></div>
+            <div class="byline"><span id="heartbeat"></span> · <button id="copySite" title="Copy full site ID"></button></div>
+          </div>
+          <div class="row actions"><button id="pair">New code</button><button id="revoke">Revoke</button></div>
+        </div>
+        <div class="card">
+          <div class="sectionHead between"><h2>Cameras <span id="cameraCount"></span></h2><span id="summary"></span></div>
+          <div class="columns labels"><span>Camera</span><span>Status</span><span>Last capture</span><span>Last saved</span><span>Queued</span><span>Dropped</span></div>
+          <div id="cameras"></div>
+          <p class="empty" id="noCameras"></p>
+        </div>
+        <section id="archive">
+          <div class="between">
+            <h2>Archive <span id="source"></span></h2>
+            <form class="row" id="search">
+              <span id="clipCount"></span>
+              <input type="datetime-local" id="until" aria-label="Local date and time" required>
+              <button title="Show clips up to the end of this minute">Go</button>
+              <button id="latest" type="button" hidden>Latest</button>
+            </form>
+          </div>
+          <div class="card review">
+            <div class="screen">
+              <div class="player">
+                <video id="video" controls playsinline hidden></video>
+                <div id="poster"><svg><use href="#film"/></svg><p id="prompt">Choose a clip to review</p></div>
+              </div>
+              <div id="caption"></div>
+              <div id="timeline">
+                <canvas id="track" height="26" aria-label="Clip intervals for this page. Select a clip in the list for keyboard playback."></canvas>
+                <div class="between" id="ticks"></div>
+              </div>
+            </div>
+            <div class="playlist">
+              <div class="between sectionHead"><strong>Saved clips</strong><span>Local time</span></div>
+              <div id="clips"></div>
+              <div id="pages" class="between">
+                <button id="newer">‹ Newer</button><button id="older">Older ›</button>
+              </div>
+            </div>
+          </div>
+          <p class="hint">Saved times come from decoded clips. The timeline shows declared clip intervals, which can include missing frames.</p>
+        </section>
+      </section>
+    </div>
+  </main>
+</div>
+<dialog id="modal">
+  <form id="actionForm">
+    <h2 id="actionTitle"></h2><p id="actionText"></p>
+    <label id="nameLabel" for="newName">Site name</label>
+    <input id="newName" maxlength="80" autocomplete="off">
+    <input id="code" readonly aria-label="Claim code" hidden>
+    <p class="error" id="actionError" role="alert"></p>
+    <div class="row actions"><button type="button" id="cancel">Cancel</button><button id="confirm" class="primary"></button></div>
+  </form>
+</dialog>
+</body>
+</html>

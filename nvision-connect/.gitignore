@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.state/
+*.mp4
+*.part
+identity.json
+cameras.json
+health.json
+agent.lock
+*.tmp
+config.lock
+.trial/
+tmp*/
